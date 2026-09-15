@@ -112,6 +112,9 @@ impl VM {
   }
   pub fn custom_modules(&mut self, modules: Vec<(String, Value)>) {
     for (key, value) in modules {
+      if !key.starts_with(":") {
+        panic!("'{key}' no empieza con ':'")
+      };
       self.cache.libs.set(key, value);
     }
   }
