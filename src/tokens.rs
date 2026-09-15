@@ -1,7 +1,7 @@
 use crate::{
   agal_parser::{Node, NodeOperator},
-  util::{Location, Position},
-  MultiRefHash, ToJSON,
+  util::{Location, Position, ToJSON},
+  MultiRefHash,
 };
 use std::{
   collections::{HashMap, HashSet},

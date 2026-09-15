@@ -110,4 +110,9 @@ impl VM {
       .write()
       .clear_stack();
   }
+  pub fn custom_modules(&mut self, modules: Vec<(String, Value)>) {
+    for (key, value) in modules {
+      self.cache.libs.set(key, value);
+    }
+  }
 }

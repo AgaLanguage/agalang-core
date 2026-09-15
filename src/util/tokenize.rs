@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
 use crate::{
-  util::{OnError, OnSome},
-  Decode, Encode, StructTag, ToJSON,
+  util::{OnError, OnSome, ToJSON},
+  Decode, Encode, StructTag,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
