@@ -1,18 +1,12 @@
-use std::collections::VecDeque;
+// use std::collections::VecDeque;
 use std::path::Path;
 use std::{collections::HashMap, process::ExitCode};
 
 pub use crate::util::{MultiRefHash, OnError, OnSome};
-use crate::{compiler::Compiler, interpreter::interpret};
 
-mod agal_parser;
 mod compiler;
 mod functions_names;
-mod interpreter;
-mod tokens;
 mod util;
-
-use crate::compiler::binary::{Decode, Encode, StructTag};
 
 const EXTENSION_BYTECODE: &str = "agab";
 const EXTENSION: &str = "aga";
@@ -46,13 +40,13 @@ fn main() -> ExitCode {
       == EXTENSION
   {
     let code = read_code(path).on_some_option(|file| {
-      agal_parser::Parser::new(&file, path)
+      compiler::Parser::new(&file, path)
         .produce_ast()
         .on_error(|e| {
           if !e.message.is_empty() {
-            agal_parser::print_error(agal_parser::error_to_string(
-              &agal_parser::ErrorNames::SyntaxError,
-              agal_parser::node_error(&e, &file),
+            compiler::print_error(compiler::error_to_string(
+              &compiler::ErrorNames::SyntaxError,
+              compiler::node_error(&e, &file),
             ));
           }
           ""
@@ -60,41 +54,8 @@ fn main() -> ExitCode {
         .ok()
     });
     return match code {
-      Some(node) => {
-        tokens::print_tokens(node);
-        ExitCode::SUCCESS
-      }
+      Some(node) => ExitCode::SUCCESS,
       None => ExitCode::FAILURE,
-    };
-  }
-  let (compiler, extension) = match compile(path) {
-    Err(e) => {
-      if !e.is_empty() {
-        eprintln!("{e}");
-      }
-      return ExitCode::FAILURE;
-    }
-    Ok(v) => v,
-  };
-
-  if args.action == Action::Compile && extension == EXTENSION {
-    let code = compiler.encode();
-    let default_name = path.file_stem().on_some_option(|v| v.to_str()).unwrap();
-    let name = args.get_string(&FlagName::Name);
-    let name = if name.is_empty() { default_name } else { name };
-    let code = match code {
-      Ok(code) => code,
-      Err(e) => {
-        eprintln!("{e}");
-        return ExitCode::FAILURE;
-      }
-    };
-    let _ = std::fs::write(format!("{name}.{EXTENSION_BYTECODE}"), &code);
-  }
-  if args.action == Action::Run || args.get_bool(&FlagName::Name) {
-    return match interpret(compiler) {
-      Err(_) => ExitCode::FAILURE,
-      _ => ExitCode::SUCCESS,
     };
   }
   ExitCode::SUCCESS
@@ -105,9 +66,9 @@ fn read_code(path: &Path) -> Option<String> {
   match contents {
     Ok(contents) => Some(contents),
     Err(err) => {
-      let type_err = agal_parser::ErrorNames::PathError;
-      let err = agal_parser::ErrorTypes::Io(err);
-      agal_parser::show_error(&type_err, err);
+      let type_err = compiler::ErrorNames::PathError;
+      let err = compiler::ErrorTypes::Io(err);
+      compiler::show_error(&type_err, err);
       None
     }
   }
@@ -117,38 +78,11 @@ fn read_bin(path: &Path) -> Option<Vec<u8>> {
   match contents {
     Ok(contents) => Some(contents),
     Err(err) => {
-      let type_err = agal_parser::ErrorNames::PathError;
-      let err = agal_parser::ErrorTypes::Io(err);
-      agal_parser::show_error(&type_err, err);
+      let type_err = compiler::ErrorNames::PathError;
+      let err = compiler::ErrorTypes::Io(err);
+      compiler::show_error(&type_err, err);
       None
     }
-  }
-}
-fn compile_bytecode(vec: Vec<u8>) -> Result<Compiler, String> {
-  Compiler::decode(&mut VecDeque::from(vec))
-}
-fn compile(path: &Path) -> Result<(Compiler, &str), String> {
-  match path.extension().on_some_option(|v| v.to_str()) {
-    Some(EXTENSION) => {
-      let file = read_code(path).on_error(|_| "No se pudo leer el archivo")?;
-      let ast = agal_parser::Parser::new(&file, path)
-        .produce_ast()
-        .on_error(|e| {
-          if !e.message.is_empty() {
-            agal_parser::print_error(agal_parser::error_to_string(
-              &agal_parser::ErrorNames::SyntaxError,
-              agal_parser::node_error(&e, &file),
-            ));
-          }
-          ""
-        })?;
-      Ok(((&ast).try_into()?, EXTENSION))
-    }
-    Some(EXTENSION_BYTECODE) => Ok((
-      compile_bytecode(read_bin(path).on_error(|_| "")?)?,
-      EXTENSION_BYTECODE,
-    )),
-    _ => Err("Se esperaba un archivo con extension valida".to_string()),
   }
 }
 

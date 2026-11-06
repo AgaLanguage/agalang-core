@@ -10,3 +10,8 @@ Estructura while
 Estructura Try catch finally
 
 Modulacion exportar importar
+
+module
+function
+loop
+async

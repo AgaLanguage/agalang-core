@@ -1,9 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::{
-  util::{OnError, OnSome, ToJSON},
-  Decode, Encode, StructTag,
-};
+use crate::util::ToJSON;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub struct Position {
@@ -30,32 +27,6 @@ impl PartialOrd for Position {
     Some(self.cmp(other))
   }
 }
-impl Encode for Position {
-  fn encode(&self) -> Result<Vec<u8>, String> {
-    let mut encode = vec![StructTag::Position as u8];
-    encode.extend(self.line.encode()?);
-    encode.extend(self.column.encode()?);
-    Ok(encode)
-  }
-}
-impl Decode for Position {
-  fn decode(vec: &mut std::collections::VecDeque<u8>) -> Result<Self, String> {
-    vec
-      .pop_front()
-      .on_some_option(|byte| {
-        if byte != StructTag::Position as u8 {
-          None
-        } else {
-          Some(byte)
-        }
-      })
-      .on_error(|_| "Se esperaba una posicion".to_string())?;
-    Ok(Self {
-      line: usize::decode(vec)?,
-      column: usize::decode(vec)?,
-    })
-  }
-}
 impl ToJSON for Position {
   fn to_json(&self) -> String {
     format!("{{\"line\":{},\"column\":{}}}", self.line, self.column)
@@ -66,7 +37,6 @@ impl ToJSON for Position {
 pub struct Location {
   pub start: Position,
   pub end: Position,
-  pub length: usize,
   pub file_name: Box<std::path::Path>,
 }
 
@@ -88,36 +58,6 @@ impl Ord for Location {
 impl PartialOrd for Location {
   fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
     Some(self.cmp(other))
-  }
-}
-impl Encode for Location {
-  fn encode(&self) -> Result<Vec<u8>, String> {
-    let mut encode = vec![StructTag::Location as u8];
-    encode.extend(self.file_name.encode()?);
-    encode.extend(self.start.encode()?);
-    encode.extend(self.end.encode()?);
-    encode.extend(self.length.encode()?);
-    Ok(encode)
-  }
-}
-impl Decode for Location {
-  fn decode(vec: &mut std::collections::VecDeque<u8>) -> Result<Self, String> {
-    vec
-      .pop_front()
-      .on_some_option(|byte| {
-        if byte != StructTag::Location as u8 {
-          None
-        } else {
-          Some(byte)
-        }
-      })
-      .on_error(|_| "Se esperaba una locacion".to_string())?;
-    Ok(Self {
-      file_name: Box::decode(vec)?,
-      start: Position::decode(vec)?,
-      end: Position::decode(vec)?,
-      length: usize::decode(vec)?,
-    })
   }
 }
 impl ToJSON for Location {
@@ -197,7 +137,6 @@ pub fn tokenize<TK>(
                     line: line_number,
                     column: column + 1,
                   },
-                  length: 1,
                   file_name: file_name.to_path_buf().into_boxed_path(),
                 },
               },
@@ -216,7 +155,6 @@ pub fn tokenize<TK>(
                     line: line_number,
                     column: column + 1,
                   },
-                  length: 1,
                   file_name: file_name.to_path_buf().into_boxed_path(),
                 },
               },
@@ -242,7 +180,6 @@ pub fn tokenize<TK>(
               line: line_number,
               column: column + 1,
             },
-            length: 1,
             file_name: file_name.to_path_buf().into_boxed_path(),
           },
         ))?
