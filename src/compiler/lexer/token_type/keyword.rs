@@ -107,7 +107,7 @@ impl KeywordsType {
       KeywordsType::Delete => "borra",
       KeywordsType::Implement => "impl",
       KeywordsType::Abstract => "abst",
-      KeywordsType::Module => "modulo",
+      KeywordsType::Module => "mod",
     }
   }
 }

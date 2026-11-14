@@ -7,7 +7,7 @@ fn is_hexadecimal(v: Option<&char>) -> bool {
     return false;
   }
   let c = *v.unwrap();
-  c.is_numeric() || ('a'..='f').contains(&c) || ('A'..='F').contains(&c)
+  c.is_ascii_hexdigit()
 }
 pub fn token_string(
   quote: char,

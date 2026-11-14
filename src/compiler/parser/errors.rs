@@ -28,17 +28,18 @@ pub struct EXPECTED_KEYWORD(pub crate::compiler::KeywordsType);
 impl AsRef<str> for EXPECTED_KEYWORD {
   fn as_ref(&self) -> &'static str {
     match self.0 {
+      crate::compiler::KeywordsType::None => "Se esperaba una palabra clave",
       crate::compiler::KeywordsType::Define => "Se esperaba la palabra clave 'def'",
       crate::compiler::KeywordsType::Constant => "Se esperaba la palabra clave 'const'",
       crate::compiler::KeywordsType::Function => "Se esperaba la palabra clave 'fn'",
-      crate::compiler::KeywordsType::Class => "Se esperaba la palabra clave 'class'",
-      crate::compiler::KeywordsType::Extend => "Se esperaba la palabra clave 'extend'",
-      crate::compiler::KeywordsType::Public => "Se esperaba la palabra clave 'public'",
-      crate::compiler::KeywordsType::Static => "Se esperaba la palabra clave 'static'",
-      crate::compiler::KeywordsType::Implement => "Se esperaba la palabra clave 'implement'",
-      crate::compiler::KeywordsType::Abstract => "Se esperaba la palabra clave 'abstract'",
-      crate::compiler::KeywordsType::Module => "Se esperaba la palabra clave 'module'",
-      crate::compiler::KeywordsType::For => "Se esperaba la palabra clave 'for'",
+      crate::compiler::KeywordsType::Class => "Se esperaba la palabra clave 'clase'",
+      crate::compiler::KeywordsType::Extend => "Se esperaba la palabra clave 'extiende'",
+      crate::compiler::KeywordsType::Public => "Se esperaba la palabra clave 'pub'",
+      crate::compiler::KeywordsType::Static => "Se esperaba la palabra clave 'est'",
+      crate::compiler::KeywordsType::Implement => "Se esperaba la palabra clave 'impl'",
+      crate::compiler::KeywordsType::Abstract => "Se esperaba la palabra clave 'abst'",
+      crate::compiler::KeywordsType::Module => "Se esperaba la palabra clave 'mod'",
+      crate::compiler::KeywordsType::For => "Se esperaba la palabra clave 'para'",
       _ => EXPECTED_KEYWORD(crate::compiler::KeywordsType::None).as_ref(),
     }
   }

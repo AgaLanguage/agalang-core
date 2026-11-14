@@ -41,6 +41,7 @@ impl PartialEq for TokenType {
       (Self::Error, Self::Error) => true,
       (Self::None, Self::None) => true,
       (Self::EndOfFile, Self::EndOfFile) => true,
+      (Self::Byte, Self::Byte) => true,
       _ => false,
     }
   }

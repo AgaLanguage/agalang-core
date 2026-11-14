@@ -13,6 +13,12 @@ use errors::ErrorMessage as _;
 
 use crate::{compiler::OperatorType, util::{self, List, Location}};
 
+macro_rules! edit_bit {
+  ($value:expr, $bit:expr, $active:expr) => {
+    if $active { $value |= 1 << $bit } else { $value &= !(1 << $bit) }
+  };
+}
+
 #[derive(Clone, PartialEq, Debug, Eq, Hash)]
 struct Scope(u8);
 impl Scope {
@@ -20,7 +26,7 @@ impl Scope {
     Scope(0)
   }
   pub fn set_module(mut self, is_module: bool) -> Self {
-    self.0 |= (is_module as u8) << 0;
+    edit_bit!(self.0, 0, is_module);
     self
   }
   pub fn is_module(&self) -> bool {
@@ -28,7 +34,7 @@ impl Scope {
   }
 
   pub fn set_function(mut self, is_function: bool) -> Self {
-    self.0 |= (is_function as u8) << 1;
+    edit_bit!(self.0, 1, is_function);
     self
   }
   pub fn is_function(&self) -> bool {
@@ -36,7 +42,7 @@ impl Scope {
   }
 
   pub fn set_loop(mut self, is_loop: bool) -> Self {
-    self.0 |= (is_loop as u8) << 2;
+    edit_bit!(self.0, 2, is_loop);
     self
   }
   pub fn is_loop(&self) -> bool {
@@ -44,7 +50,7 @@ impl Scope {
   }
 
   pub fn set_async(mut self, is_async: bool) -> Self {
-    self.0 |= (is_async as u8) << 3;
+    edit_bit!(self.0, 3, is_async);
     self
   }
   pub fn is_async(&self) -> bool {
@@ -52,7 +58,7 @@ impl Scope {
   }
 
   pub fn set_class(mut self, is_class: bool) -> Self {
-    self.0 |= (is_class as u8) << 4;
+    edit_bit!(self.0, 4, is_class);
     self
   }
   pub fn is_class(&self) -> bool {
@@ -482,6 +488,7 @@ impl Parser {
               }
             } else if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
               let value = self.parse_expr(0.0)?.into_box();
+              self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
               NodeClassProperty::Property {
                 name,
                 type_annotation: NodeTypeAnnotation::Unknown,
@@ -509,9 +516,9 @@ impl Parser {
           let scope = scope.clone().set_module(false).set_loop(true);
           let init = self.parse_stmt(scope.clone())?.into_box();
           let condition = self.parse_expr(0.0)?.into_box();
-          self.expect(tokens::START_PAREN_TOKEN, errors::EXPECTED_SEMICOLON)?;
+          self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
           let update = self.parse_expr(0.0)?.into_box();
-          self.expect(tokens::START_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_OPEN)?;
+          self.expect(tokens::END_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_OPEN)?;
           self.expect(tokens::START_BLOCK_TOKEN, errors::EXPECTED_BRACKET_OPEN)?;
           let body = self.parse_block(scope, tokens::END_BLOCK_TOKEN)?;
 
@@ -529,9 +536,7 @@ impl Parser {
           let body = self.parse_block(scope.clone().set_module(false).set_loop(true), tokens::END_BLOCK_TOKEN)?;
 
           self.expect(super::TokenType::Keyword(super::KeywordsType::While), errors::EXPECTED_KEYWORD(super::KeywordsType::While).as_ref())?;
-          self.expect(tokens::START_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_OPEN)?;
           let condition = self.parse_expr(0.0)?.into_box();
-          self.expect(tokens::START_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_CLOSE)?;
           self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
           Ok(ast::Node::DoWhile {
             body,
@@ -541,12 +546,11 @@ impl Parser {
         },
         super::KeywordsType::While => {
           let location = self.eat().location;
-          self.expect(tokens::START_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_OPEN)?;
           let condition = self.parse_expr(0.0)?.into_box();
           self.expect(tokens::START_BLOCK_TOKEN, errors::EXPECTED_BRACKET_OPEN)?;
           let body = self.parse_block(scope.clone().set_module(false).set_loop(true), tokens::END_BLOCK_TOKEN)?;
 
-          Ok(ast::Node::DoWhile {
+          Ok(ast::Node::While {
             body,
             condition,
             location,
@@ -590,11 +594,13 @@ impl Parser {
           let location = self.eat().location;
           let body = self.parse_block_expr(&scope)?;
           let catch = if self.match_token(super::TokenType::Keyword(super::KeywordsType::Catch)) {
-            let name = self.expect(super::TokenType::Identifier, "")
-              .map(|token|token.value.to_identifier())
-              .unwrap_or_default();
+            let name = if self.check_token(super::TokenType::Identifier) {
+              self.eat().value.to_identifier()
+            } else {
+              ast::NodeName::Anonymous
+            };
             let body = self.parse_block_expr(&scope)?;
-            (name, NodeBlock::default(body.location.clone()))
+            (name, body)
           } else {
             (ast::NodeName::Anonymous, NodeBlock::default(location.clone()))
           };
@@ -608,10 +614,10 @@ impl Parser {
         },
         super::KeywordsType::Throw => {
           let location = self.eat().location;
-          let value = if !self.match_token(tokens::SEMICOLON_TOKEN) {
-            self.parse_expr(0.0)?.into_box()
-          } else {
+          let value = if self.match_token(tokens::SEMICOLON_TOKEN) {
             ast::Node::None.into_box()
+          } else {
+            self.parse_expr(0.0)?.into_box()
           };
           self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
           Ok(ast::Node::Return { value, location })
@@ -621,10 +627,10 @@ impl Parser {
           if !scope.is_function() {
             return errors::TODO.throw(location);
           }
-          let value = if !self.match_token(tokens::SEMICOLON_TOKEN) {
-            self.parse_expr(0.0)?.into_box()
-          } else {
+          let value = if self.match_token(tokens::SEMICOLON_TOKEN) {
             ast::Node::None.into_box()
+          } else {
+            self.parse_expr(0.0)?.into_box()
           };
           self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
           Ok(ast::Node::Return { value, location })
@@ -651,7 +657,7 @@ impl Parser {
         super::KeywordsType::Console => {
           let location = self.eat().location;
           if self.match_token(super::TokenType::Operator(super::OperatorType::GreaterThan)) && self.match_join_token(super::TokenType::Operator(super::OperatorType::GreaterThan)) {
-            let identifier = self.prev().value.to_identifier();
+            let identifier = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?.value.to_identifier();
             self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
             Ok(ast::Node::Console(ast::NodeConsole::Input { location, identifier }))
           } else if self.match_token(super::TokenType::Operator(super::OperatorType::LessThan)) && self.match_join_token(super::TokenType::Operator(super::OperatorType::LessThan)){
@@ -672,8 +678,8 @@ impl Parser {
         | super::KeywordsType::Name
         | super::KeywordsType::None => errors::TODO.throw(self.eat().location)?,
       },
+      super::TokenType::EndOfFile => errors::EXPECTED_TOKEN.throw(self.at().location),
       super::TokenType::None
-      | super::TokenType::EndOfFile
       | super::TokenType::Error => panic!(
         "Impossible state: should not be present in the token stream. This indicates a bug in the tokenizer."
       ),
@@ -735,7 +741,7 @@ impl Parser {
     let location = self.prev().location;
     let name = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
       .map(|t| t.value.to_identifier())
-      .or_else(|e| if is_value{ Ok(Default::default()) }else{ Err(e) })?;
+      .or_else(|e| if is_value{ self.spit(); Ok(Default::default()) }else{ Err(e) })?;
     let mut dependencies = List::new();
     if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
       loop {
@@ -766,10 +772,10 @@ impl Parser {
         break;
       }
       let mut meta = 0u8;
-      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Public)) {
+      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Static)) {
         meta |= 1 << 0;
       }
-      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Static)) {
+      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Public)) {
         meta |= 1 << 1;
       }
 
@@ -817,11 +823,7 @@ impl Parser {
           meta,
         }
       } else if self.match_token(tokens::DOUBLE_DOT_TOKEN) && !is_async {
-        let type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-          self.parse_type_annotation()?
-        } else {
-          NodeTypeAnnotation::Unknown
-        };
+        let type_annotation = self.parse_type_annotation()?;
         let value = if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
           self.parse_expr(0.0)?.into_box()
         } else if is_abstract {
@@ -1139,13 +1141,13 @@ impl Parser {
         super::OperatorType::Not => operator!(self, Not),
         super::OperatorType::Equals => operator!(self, Equal),
         super::OperatorType::LessThan => 
-        if !self.match_join_token(tokens::OPERATOR_LESS_THAN){
+        if self.match_join_token(tokens::OPERATOR_LESS_THAN){
           operator!(self, ShiftLeft)
         } else {
           operator!(self, LessThan)
         },
         super::OperatorType::GreaterThan => 
-        if !self.match_join_token(tokens::OPERATOR_GREATER_THAN){
+        if self.match_join_token(tokens::OPERATOR_GREATER_THAN){
           operator!(self, ShiftRight)
         } else {
           operator!(self, GreaterThan)
@@ -1168,10 +1170,10 @@ impl Parser {
       super::TokenType::Number => {
         let location = self.at().location;
         let value = self.eat().value;
-        let data = value.split("n").collect::<Vec<_>>()[1];
-        let base_value = data.split("|").collect::<Vec<_>>();
-        let base = base_value[0].parse::<u8>().unwrap();
-        let value = base_value[1].to_string();
+        let data = value.strip_prefix("0n").unwrap_or(&value);
+        let (base, digits) = data.split_once('|').unwrap_or(("10", data));
+        let base = base.parse::<u8>().unwrap();
+        let value = digits.to_string();
         Ok(ast::Node::Number {
           base,
           value,
