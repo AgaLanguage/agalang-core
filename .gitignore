@@ -4,3 +4,6 @@ base/
 Cargo.lock
 *.txt
 *.tags
+bytecode/
+ir/
+compiler/

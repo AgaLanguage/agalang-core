@@ -1,4 +1,3 @@
-
 pub const TODO: &'static str = "???";
 pub const MISSING_TOKEN: &'static str = "\x1b[81mMissing token\x1b[0m";
 pub const EXPECTED_TOKEN: &'static str = "Se esperaba un token";
@@ -12,7 +11,7 @@ pub const EXPECTED_CIRCULAR_BRACKET_CLOSE: &'static str = "Se esperaba un parén
 pub const EXPECTED_SQUARE_BRACKET_OPEN: &'static str = "Se esperaba un corchete de apertura";
 pub const EXPECTED_SQUARE_BRACKET_CLOSE: &'static str = "Se esperaba un corchete de cierre";
 pub const EXPECTED_FUNCTION: &'static str = "Se esperaba una declaración de función";
-pub const EXPECTED_CLASS: &'static str = "Se esperaba una declaración de clase";
+pub const EXPECTED_STRUCT: &'static str = "Se esperaba una declaración de struct";
 pub const EXPECTED_TYPE: &'static str = "Se esperaba una declaración de tipo";
 pub const EXPECTED_MODULE: &'static str = "Se esperaba una declaración de módulo";
 pub const EXPECTED_EXPRESSION: &'static str = "Se esperaba una expresión";
@@ -24,23 +23,22 @@ pub const INVALID_KEYWORD: &'static str = "Palabra clave inválida en este conte
 pub const INVALID_PUNTUACTION: &'static str = "Puntuación inválida en este contexto";
 
 #[allow(non_camel_case_types)]
-pub struct EXPECTED_KEYWORD(pub crate::compiler::KeywordsType);
+pub struct EXPECTED_KEYWORD(pub crate::analyzer::KeywordsType);
 impl AsRef<str> for EXPECTED_KEYWORD {
   fn as_ref(&self) -> &'static str {
     match self.0 {
-      crate::compiler::KeywordsType::None => "Se esperaba una palabra clave",
-      crate::compiler::KeywordsType::Define => "Se esperaba la palabra clave 'def'",
-      crate::compiler::KeywordsType::Constant => "Se esperaba la palabra clave 'const'",
-      crate::compiler::KeywordsType::Function => "Se esperaba la palabra clave 'fn'",
-      crate::compiler::KeywordsType::Class => "Se esperaba la palabra clave 'clase'",
-      crate::compiler::KeywordsType::Extend => "Se esperaba la palabra clave 'extiende'",
-      crate::compiler::KeywordsType::Public => "Se esperaba la palabra clave 'pub'",
-      crate::compiler::KeywordsType::Static => "Se esperaba la palabra clave 'est'",
-      crate::compiler::KeywordsType::Implement => "Se esperaba la palabra clave 'impl'",
-      crate::compiler::KeywordsType::Abstract => "Se esperaba la palabra clave 'abst'",
-      crate::compiler::KeywordsType::Module => "Se esperaba la palabra clave 'mod'",
-      crate::compiler::KeywordsType::For => "Se esperaba la palabra clave 'para'",
-      _ => EXPECTED_KEYWORD(crate::compiler::KeywordsType::None).as_ref(),
+      crate::analyzer::KeywordsType::None => "Se esperaba una palabra clave",
+      crate::analyzer::KeywordsType::Define => "Se esperaba la palabra clave 'def'",
+      crate::analyzer::KeywordsType::Constant => "Se esperaba la palabra clave 'const'",
+      crate::analyzer::KeywordsType::Function => "Se esperaba la palabra clave 'fn'",
+      crate::analyzer::KeywordsType::Enum => "Se esperaba la palabra clave 'enum'",
+      crate::analyzer::KeywordsType::Struct => "Se esperaba la palabra clave 'struct'",
+      crate::analyzer::KeywordsType::Public => "Se esperaba la palabra clave 'pub'",
+      crate::analyzer::KeywordsType::Implement => "Se esperaba la palabra clave 'impl'",
+      crate::analyzer::KeywordsType::Trait => "Se esperaba la palabra clave 'rasgo'",
+      crate::analyzer::KeywordsType::Module => "Se esperaba la palabra clave 'mod'",
+      crate::analyzer::KeywordsType::For => "Se esperaba la palabra clave 'para'",
+      _ => EXPECTED_KEYWORD(crate::analyzer::KeywordsType::None).as_ref(),
     }
   }
 }

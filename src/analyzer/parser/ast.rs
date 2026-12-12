@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use crate::{
-  compiler::{KeywordsType, TokenType, parser::Scope}, util,
+  analyzer::{parser::Scope, KeywordsType, TokenType},
+  util,
 };
 
 impl<T> From<Node> for Result<Node, T> {
@@ -35,11 +36,11 @@ pub enum Node {
     location: util::Location,
   },
   Object {
-    properties: util::List<NodeProperty>,
+    properties: util::List<(NodeName, BNode)>,
     location: util::Location,
   },
   Array {
-    elements: util::List<NodeProperty>,
+    elements: util::List<BNode>,
     location: util::Location,
   },
   Byte {
@@ -72,25 +73,33 @@ pub enum Node {
     value: BNode,
     location: util::Location,
   },
-  Class {
+  Struct {
     name: NodeName,
-    extends: util::List<NodeTypeAnnotation>,
-    dependencies: util::List<NodeTypeAnnotation>,
     //generics: util::List<(NodeName, NodeTypeAnnotation)>,
-    body: util::List<NodeClassProperty>,
+    properties: util::List<(NodeName, NodeTypeAnnotation, bool)>,
     location: util::Location,
-    is_abstract: bool,
+  },
+  Enum {
+    name: NodeName,
+    variants: util::List<NodeName>,
+    location: util::Location,
+  },
+  Trait {
+    name: NodeName,
+    //generics: util::List<(NodeName, NodeTypeAnnotation)>,
+    body: util::List<NodeObjectProperty>,
+    location: util::Location,
   },
   Implement {
-    class: NodeName,
-    extends: util::List<NodeTypeAnnotation>,
-    dependencies: util::List<NodeTypeAnnotation>,
+    object: NodeName,
+    extends: NodeName,
     //generics: util::List<(NodeName, NodeTypeAnnotation)>,
-    body: util::List<NodeClassProperty>,
+    body: util::List<NodeObjectProperty>,
     location: util::Location,
   },
   Function {
     is_async: bool,
+    is_const: bool,
     name: NodeName,
     params: util::List<(NodeName, NodeTypeAnnotation)>,
     //generics: util::List<(NodeName, NodeTypeAnnotation)>,
@@ -233,7 +242,9 @@ impl Node {
       | Node::VarDel { location, .. }
       | Node::VarDecl { location, .. }
       | Node::Assignment { location, .. }
-      | Node::Class { location, .. }
+      | Node::Struct { location, .. }
+      | Node::Enum { location, .. }
+      | Node::Trait { location, .. }
       | Node::While { location, .. }
       | Node::DoWhile { location, .. }
       | Node::Try { location, .. }
@@ -269,6 +280,7 @@ impl Node {
   #[allow(dead_code)]
   fn get_type(&self) -> &str {
     match self {
+      Node::Enum { .. } => "Enum",
       Node::Lazy { .. } => "Lazy",
       Node::Await { .. } => "Await",
       Node::Byte { .. } => "Byte",
@@ -283,7 +295,8 @@ impl Node {
       Node::VarDel { .. } => "DeleteVariable",
       Node::Name { .. } => "Name",
       Node::Assignment { .. } => "Assignament",
-      Node::Class { .. } => "Class",
+      Node::Struct { .. } => "Class",
+      Node::Trait { .. } => "Trait",
       Node::While { .. } => "While",
       Node::DoWhile { .. } => "DoWhile",
       Node::Try { .. } => "Try",
@@ -344,30 +357,20 @@ impl std::fmt::Display for Node {
         format!("NodeNumber: {} en base {}", value, base)
       }
       Node::Object { properties, .. } => {
-        let str_properties = properties.map_ref(|property| match property {
-          NodeProperty::Property(id, value) => format!("  {id}:\n  {value}"),
-          NodeProperty::Iterable(object) => {
-            format!("  ...({})", object)
-          }
-          NodeProperty::Dynamic(name, value) => format!("  [{name}]:\n  {value}"),
-          NodeProperty::Indexable(value) => format!("  [{value}]"),
-        });
+        let str_properties = properties.map_ref(|(name, value)| format!("  {}: {}", name, value));
         format!(
           "NodeObject: {{\n{}\n}}",
           data_format(str_properties.join(",\n"))
         )
       }
       Node::Array { elements, .. } => {
-        let str_elements = elements.map_ref(|element| match element {
-          NodeProperty::Property(id, value) => format!("  {id}:\n  {value}"),
-          NodeProperty::Iterable(object) => {
-            format!("  ...({object})")
-          }
-          NodeProperty::Dynamic(name, value) => format!("  [{name}]:\n  {value}"),
-          NodeProperty::Indexable(value) => format!("  {value}"),
-        });
+        let str_elements = elements.map_ref(|element| format!("  {}", element));
         format!("NodeArray: [\n{}\n]", data_format(str_elements.join(",\n")))
       }
+      Node::Enum { variants, .. } => format!(
+        "NodeEnum: {}",
+        variants.map_ref(|v| format!("{}", v)).join(", ")
+      ),
       Node::Identifier { name, .. } => format!("NodeIdentifier: {name}"),
       Node::VarDel { name, .. } => format!("NodeVarDel: {name}"),
       Node::VarDecl {
@@ -395,64 +398,32 @@ impl std::fmt::Display for Node {
         data_format(value.to_string())
       ),
       Node::Name { name, .. } => format!("NodeName: {name}"),
-      Node::Class { body, name, .. } => {
-        let str_body = body.map_ref(|p| match p {
-          NodeClassProperty::Property {
-            name,
-            value,
-            type_annotation,
-            meta,
-          } => {
-            let is_static = meta & 1 << 0 != 0;
-            let str_static = format!("static: {is_static}");
-            let is_const = meta & 1 << 1 != 0;
-            let str_const = format!("const: {is_const}");
-            let is_public = meta & 1 << 2 != 0;
-            let str_public = format!("public: {is_public}");
-            let str_info = format!("{str_static}\n{str_const}\n{str_public}");
-            let str_info = format!("{}: {type_annotation}\n{}", name, data_format(str_info));
-            format!("{str_info}\n{}", data_format(value.to_string()))
-          }
-          NodeClassProperty::Method {
-            is_async,
-            name,
-            params,
-            return_type,
-            body,
-            meta,
-          } => {
-            let str_params = params
-              .map_ref(|(arg, type_annotation)| format!("{arg}: {type_annotation}"))
-              .join(", ");
-            let is_static = meta & 1 << 0 != 0;
-            let str_static = format!("static: {is_static}");
-            let is_public = meta & 1 << 1 != 0;
-            let str_public = format!("public: {is_public}");
-            let is_override = meta & 1 << 2 != 0;
-            let str_override = format!("override: {is_override}");
-            let str_info = format!("{str_static}\n{str_public}\n{str_override}");
-            let str_async = if *is_async { "async " } else { "" };
-            let str_function = format!("{str_async}{name} ({str_params}) -> {return_type}");
-            match body {
-              Some(body) => {
-                format!(
-                  "{str_function}\n  {}\n  {}",
-                  data_format(body.join("\n")),
-                  data_format(str_info)
-                )
-              }
-              None => {
-                format!("{str_function}\n  {}", data_format(str_info))
-              }
-            }
-          }
+      Node::Struct {
+        properties, name, ..
+      } => {
+        let str_body = properties.map_ref(|p| format!("  {}: {}", p.0, p.1));
+        format!("NodeClass: {name}\n{}", data_format(str_body.join("\n")))
+      }
+      Node::Trait { body, name, .. } => {
+        let str_body = body.map_ref(|p| {
+          format!(
+            "  {}{}: {} = {}",
+            if p.is_public { "public " } else { "" },
+            p.name,
+            p.type_annotation,
+            p.value
+          )
         });
         format!("NodeClass: {name}\n{}", data_format(str_body.join("\n")))
       }
-      Node::Implement { class, extends, .. } => {
+      Node::Implement {
+        object: class,
+        extends,
+        ..
+      } => {
         format!(
           "NodeImplement: {class}\n{}",
-          data_format(extends.join("\n"))
+          data_format(extends.to_string())
         )
       }
       Node::While {
@@ -630,16 +601,32 @@ impl std::fmt::Display for NodeOperator {
 impl std::fmt::Display for NodeTypeAnnotation {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let str = match self {
-      NodeTypeAnnotation::Expression(node) => format!("Expression({})", node),
+      NodeTypeAnnotation::Member(object, member) => format!("{}::{}", object, member),
+      NodeTypeAnnotation::Parameter(name, params) => {
+        let str_type_annotations = params
+          .iter().map(|type_annotation| format!("{type_annotation}"))
+          .collect::<Vec<String>>()
+          .join(", ");
+        format!("{name}<{str_type_annotations}>")
+      }
+      NodeTypeAnnotation::Const(node) => format!("const {}", node),
       NodeTypeAnnotation::Type(identifier) => identifier.to_string(),
+      NodeTypeAnnotation::Trait(identifier) => format!("impl {}", identifier.to_string()),
+      NodeTypeAnnotation::Or(a, b) => format!("{} | {}", a, b),
+      NodeTypeAnnotation::Union(a, b) => format!("{} & {}", a, b),
+      NodeTypeAnnotation::And(a, b) => format!("{} + {}", a, b),
       NodeTypeAnnotation::Function {
+        is_async,
         params,
         return_type,
       } => {
         let str_params = params
           .map_ref(|(arg, type_annotation)| format!("{arg}: {type_annotation}"))
           .join(", ");
-        format!("({str_params}): {return_type}")
+        format!(
+          "{}({str_params}): {return_type}",
+          if *is_async { "async " } else { "" }
+        )
       }
       NodeTypeAnnotation::Unknown => "Unknown".to_string(),
     };
@@ -717,13 +704,6 @@ impl IntoIterator for NodeBlock {
 pub enum StringData {
   Str(String),
   Id(NodeName),
-}
-#[derive(Clone, PartialEq, Debug, Eq, Hash)]
-pub enum NodeProperty {
-  Property(NodeName, Box<Node>),
-  Dynamic(Box<Node>, Box<Node>),
-  Iterable(Box<Node>),
-  Indexable(Box<Node>),
 }
 
 #[derive(Clone, PartialEq, Debug, Eq, Hash)]
@@ -820,7 +800,7 @@ pub enum NodeOperator {
   /// @
   At,
 }
-impl NodeOperator  {
+impl NodeOperator {
   pub fn equal(&self) -> Self {
     match self {
       Self::LessThan => Self::LessThanOrEqual,
@@ -862,29 +842,29 @@ impl NodeOperator  {
     }
   }
   pub fn binding_power(&self) -> (f32, f32) {
-  match self {
-    Self::Plus | Self::Minus => (1.0, 1.1),
-    Self::Multiply | Self::Division | Self::Modulo | Self::TruncDivision => (2.0, 2.1),
-    Self::Exponential => (3.1, 3.0),
+    match self {
+      Self::Plus | Self::Minus => (1.0, 1.1),
+      Self::Multiply | Self::Division | Self::Modulo | Self::TruncDivision => (2.0, 2.1),
+      Self::Exponential => (3.1, 3.0),
 
-    Self::ShiftLeft | Self::ShiftRight => (4.1, 4.0),
+      Self::ShiftLeft | Self::ShiftRight => (4.1, 4.0),
 
-    Self::Nullish => (5.0, 5.1),
+      Self::Nullish => (5.0, 5.1),
 
-    Self::ApproximateEqual
-    | Self::LessThan
-    | Self::LessThanOrEqual
-    | Self::GreaterThan
-    | Self::GreaterThanOrEqual => (6.0, 6.1),
-    Self::Or => (7.0, 7.1),
-    Self::And => (8.0, 8.1),
+      Self::ApproximateEqual
+      | Self::LessThan
+      | Self::LessThanOrEqual
+      | Self::GreaterThan
+      | Self::GreaterThanOrEqual => (6.0, 6.1),
+      Self::Or => (7.0, 7.1),
+      Self::And => (8.0, 8.1),
 
-    Self::PipeLine => (9.0, 9.1),
+      Self::PipeLine => (9.0, 9.1),
 
-    Self::Equal | Self::NotEqual => (10.0, 10.1),
-    _ => panic!("Operador binario desconocido: {:?}", self),
+      Self::Equal | Self::NotEqual => (10.0, 10.1),
+      _ => panic!("Operador binario desconocido: {:?}", self),
+    }
   }
-}
 }
 #[derive(Clone, PartialEq, Debug, Eq, Hash)]
 pub enum NodeLoopEditType {
@@ -892,42 +872,35 @@ pub enum NodeLoopEditType {
   Continue,
 }
 #[derive(Clone, PartialEq, Debug, Eq, Hash)]
-pub enum NodeClassProperty {
-  Property {
-    name: NodeName,
-    value: BNode,
-    type_annotation: NodeTypeAnnotation,
-    /** bits
-    0: is_static
-    1: is_public
-    */
-    meta: u8,
-  },
-  Method {
-    is_async: bool,
-    name: NodeName,
-    params: util::List<(NodeName, NodeTypeAnnotation)>,
-    //generics: util::List<(NodeName, NodeTypeAnnotation)>,
-    return_type: NodeTypeAnnotation,
-    body: Option<NodeBlock>,
-    /** bits
-    0: is_static
-    1: is_public
-    */
-    meta: u8,
-  },
+pub struct NodeObjectProperty {
+  pub name: NodeName,
+  pub value: BNode,
+  pub type_annotation: NodeTypeAnnotation,
+  pub is_public: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Eq, Hash, Default)]
 pub enum NodeTypeAnnotation {
-  Expression(BNode),
+  Const(BNode),
   Function {
+    is_async: bool,
     params: util::List<(NodeName, NodeTypeAnnotation)>,
     return_type: Box<NodeTypeAnnotation>,
   },
+  Trait(Box<NodeTypeAnnotation>),
   Type(NodeName),
+  Or(Box<NodeTypeAnnotation>, Box<NodeTypeAnnotation>),
+  Union(Box<NodeTypeAnnotation>, Box<NodeTypeAnnotation>),
+  And(Box<NodeTypeAnnotation>, Box<NodeTypeAnnotation>),
+  Parameter(NodeName, Vec<NodeTypeAnnotation>),
+  Member(Box<NodeTypeAnnotation>, NodeName),
   #[default]
   Unknown,
+}
+impl NodeTypeAnnotation {
+  pub fn into_box(self) -> Box<Self> {
+    Box::new(self)
+  }
 }
 
 pub trait ToIdentifier {

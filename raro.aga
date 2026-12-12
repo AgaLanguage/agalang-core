@@ -1,0 +1,10 @@
+fn contenedor(x: int) {
+  fn contenedor_interno() {
+    csl << "contenedor_interno: {x}\n";
+  }
+  ret contenedor_interno;
+}
+
+def a = contenedor(42);
+contenedor(32)();
+a();

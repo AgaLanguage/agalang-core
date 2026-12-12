@@ -9,7 +9,7 @@ use token_string::token_string;
 mod token_identifier;
 pub mod tokens;
 use crate::{
-  compiler::show_multiple_errors,
+  analyzer::show_multiple_errors,
   util::{self, Token},
 };
 
@@ -172,7 +172,7 @@ pub fn tokenizer(source: &str, file_name: &Path) -> (Vec<util::Token<TokenType>>
     .map(|x| token_error(x, source))
     .collect::<Vec<ErrorTypes>>();
   if !errors.is_empty() {
-    show_multiple_errors(&crate::compiler::ErrorNames::LexerError, errors);
+    show_multiple_errors(&crate::analyzer::ErrorNames::LexerError, errors);
     return (vec![], true);
   }
   (tokens, false)

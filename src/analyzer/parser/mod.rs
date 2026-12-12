@@ -11,19 +11,80 @@ pub use ast::*;
 
 use errors::ErrorMessage as _;
 
-use crate::{compiler::OperatorType, util::{self, List, Location}};
+use crate::{
+  analyzer::OperatorType,
+  util::{self, List, Location},
+};
 
 macro_rules! edit_bit {
   ($value:expr, $bit:expr, $active:expr) => {
-    if $active { $value |= 1 << $bit } else { $value &= !(1 << $bit) }
+    if $active {
+      $value |= 1 << $bit
+    } else {
+      $value &= !(1 << $bit)
+    }
   };
 }
 
 #[derive(Clone, PartialEq, Debug, Eq, Hash)]
-struct Scope(u8);
+pub enum ReservedWork {
+  This,
+  True,
+  False,
+}
+impl AsRef<str> for ReservedWork {
+  fn as_ref(&self) -> &str {
+    match self {
+      Self::This => "esto",
+      Self::True => "cierto",
+      Self::False => "falso",
+    }
+  }
+}
+impl ReservedWork {
+  pub fn as_name(&self) -> NodeName {
+    NodeName::Identifier(self.as_ref().to_string())
+  }
+}
+
+#[derive(Clone, PartialEq, Debug, Eq, Hash)]
+pub struct FunctionSignature {
+  is_async: bool,
+  is_const: bool,
+  name: NodeName,
+  params: util::List<(NodeName, NodeTypeAnnotation)>,
+  //generics: util::List<(NodeName, NodeTypeAnnotation)>,
+  return_type: NodeTypeAnnotation,
+  body: NodeBlock,
+  location: util::Location,
+}
+impl From<FunctionSignature> for ast::Node {
+  fn from(func: FunctionSignature) -> ast::Node {
+    ast::Node::Function {
+      is_const: func.is_const,
+      is_async: func.is_async,
+      name: func.name,
+      params: func.params,
+      return_type: func.return_type,
+      body: func.body,
+      location: func.location,
+    }
+  }
+}
+impl<T> From<FunctionSignature> for Result<ast::Node, T> {
+  fn from(func: FunctionSignature) -> Result<ast::Node, T> {
+    Ok(func.into())
+  }
+}
+
+#[derive(Clone, PartialEq, Debug, Eq, Hash)]
+pub struct Scope(u8);
 impl Scope {
   pub fn new() -> Scope {
     Scope(0)
+  }
+  pub fn to_byte(&self) -> u8 {
+    self.0
   }
   pub fn set_module(mut self, is_module: bool) -> Self {
     edit_bit!(self.0, 0, is_module);
@@ -66,10 +127,6 @@ impl Scope {
   }
 }
 
-struct SemiToken {
-  value: String,
-  location: util::Location,
-}
 const COLOR: util::Color = util::Color::Cyan;
 
 pub fn node_error(error: &ast::NodeError, source: &str) -> super::ErrorTypes {
@@ -139,15 +196,13 @@ pub fn node_error(error: &ast::NodeError, source: &str) -> super::ErrorTypes {
 }
 
 macro_rules! operator {
-    ($self:ident, $operator:ident) => {
-      {
-        if $self.match_join_token(tokens::OPERATOR_EQUAL) {
-            NodeOperator::$operator.equal()
-        } else {
-            NodeOperator::$operator
-        }
-      }
-    };
+  ($self:ident, $operator:ident) => {{
+    if $self.match_join_token(tokens::OPERATOR_EQUAL) {
+      NodeOperator::$operator.equal()
+    } else {
+      NodeOperator::$operator
+    }
+  }};
 }
 pub struct Parser {
   //source: String,
@@ -296,18 +351,15 @@ impl Parser {
       })?
     }
     let scope = Scope::new()
-    .set_module(true)
-    .set_function(false)
-    .set_loop(false)
-    .set_async(true);
+      .set_module(true)
+      .set_function(false)
+      .set_loop(false)
+      .set_async(true);
     let body = self.parse_block(scope, super::TokenType::EndOfFile)?;
     let location = body.clone().location;
     ast::Node::Module { body, location }.into()
   }
-  fn parse_stmt(
-    &mut self,
-    scope: Scope,
-  ) -> Result<ast::Node, NodeError> {
+  fn parse_stmt(&mut self, scope: Scope) -> Result<ast::Node, NodeError> {
     let token_type = self.at().token_type;
     match token_type {
       super::TokenType::Keyword(key) => match key {
@@ -367,45 +419,38 @@ impl Parser {
         }
 
         // Exportable statements //
-        super::KeywordsType::Abstract
+        super::KeywordsType::Trait
         | super::KeywordsType::Async
         // Declaration statements //
         | super::KeywordsType::Define
         | super::KeywordsType::Constant
         | super::KeywordsType::Function
-        | super::KeywordsType::Class => self.parse_exportable_stmt(),
+        | super::KeywordsType::Struct
+        | super::KeywordsType::Enum
+         => self.parse_exportable_stmt(),
 
         // POO statements //
-        super::KeywordsType::Extend
-        | super::KeywordsType::Public
-        | super::KeywordsType::Static => errors::INVALID_KEYWORD.throw(self.eat().location)?,
+        super::KeywordsType::Public | super::KeywordsType::Mutable => errors::INVALID_KEYWORD.throw(self.eat().location)?,
         super::KeywordsType::Implement => {
           let location = self.eat().location;
 
-          let mut dependencies = List::new();
-          if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-            loop {
-              let dependency = self.parse_type_annotation()?;
-              dependencies.push(dependency);
-              if !self.match_token(tokens::COMMA_TOKEN) {
-                break;
-              }
-            }
-          }
-          let mut extends = List::new();
-            loop {
-              let extend = self.parse_type_annotation()?;
-              extends.push(extend);
-              if !self.match_token(tokens::COMMA_TOKEN) {
-                break;
-              }
-            }
-            self.expect(super::TokenType::Keyword(super::KeywordsType::For), errors::EXPECTED_KEYWORD(super::KeywordsType::For).as_ref())?;
-
-          let class = self
+          let mut extends = self
             .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
             .value
             .to_identifier();
+
+
+          let class = match self.expect(super::TokenType::Keyword(super::KeywordsType::For), ""){
+            Err(_) => {
+              let tmp = extends;
+              extends = NodeName::Anonymous;
+              tmp
+            }
+            Ok(_) => self
+            .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
+            .value
+            .to_identifier()
+          };
           self.expect(
             tokens::START_BLOCK_TOKEN,
             errors::EXPECTED_CIRCULAR_BRACKET_OPEN,
@@ -413,98 +458,12 @@ impl Parser {
 
           let mut body = List::new();
           while !self.match_token(tokens::END_BLOCK_TOKEN) {
-            let mut meta = 0u8;
-            if self.match_token(super::TokenType::Keyword(super::KeywordsType::Public)) {
-              meta |= 1 << 0;
-            }
-            if self.match_token(super::TokenType::Keyword(super::KeywordsType::Static)) {
-              meta |= 1 << 1;
-            }
-
-            let is_async = self.match_token(super::TokenType::Keyword(super::KeywordsType::Async));
-
-            let name = self
-              .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
-              .value
-              .to_identifier();
-
-            let value: NodeClassProperty = if self.match_token(tokens::START_PAREN_TOKEN) {
-              let mut params = List::new();
-              while !self.match_token(tokens::END_PAREN_TOKEN) {
-                let param_name =
-                  self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
-                let param_type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-                  self.parse_type_annotation()?
-                } else {
-                  NodeTypeAnnotation::Unknown
-                };
-                params.push((param_name.value.to_identifier(), param_type_annotation));
-                if self.match_token(tokens::END_PAREN_TOKEN) {break}else{
-                  self.expect(
-                    tokens::COMMA_TOKEN,
-                    errors::EXPECTED_TOKEN,
-                  )?;
-                }
-              }
-              let return_type = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-                self.parse_type_annotation()?
-              } else {
-                NodeTypeAnnotation::Unknown
-              };
-              let body = if self.match_token(tokens::START_BLOCK_TOKEN) {
-                let body = self.parse_block(
-                  Scope::new().set_async(is_async),
-                  tokens::END_BLOCK_TOKEN,
-                )?;
-                Some(body)
-              } else {
-                errors::EXPECTED_CIRCULAR_BRACKET_OPEN.throw(self.at().location)?
-              };
-              NodeClassProperty::Method {
-                is_async,
-                name,
-                params,
-                return_type,
-                body,
-                meta,
-              }
-            } else if self.match_token(tokens::DOUBLE_DOT_TOKEN) && !is_async
-            {
-              let type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-                self.parse_type_annotation()?
-              } else {
-                NodeTypeAnnotation::Unknown
-              };
-              let value = if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
-                self.parse_expr(0.0)?.into_box()
-              } else {
-                return errors::EXPECTED_LITERAL_EXPR.throw(self.at().location);
-              };
-              NodeClassProperty::Property {
-                name,
-                type_annotation,
-                value,
-                meta,
-              }
-            } else if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
-              let value = self.parse_expr(0.0)?.into_box();
-              self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
-              NodeClassProperty::Property {
-                name,
-                type_annotation: NodeTypeAnnotation::Unknown,
-                value,
-                meta,
-              }
-            } else {
-              errors::EXPECTED_LITERAL_EXPR.throw(self.at().location)?
-            };
-            body.push(value);
+            body.push(self.parse_node_object_property(false, true)?);
           }
           Ok(ast::Node::Implement {
-            class,
+            object: class,
             location,
             body,
-            dependencies,
             extends,
           })
         },
@@ -668,7 +627,7 @@ impl Parser {
             errors::TODO.throw(location)?
           }
         },
-        
+
         // Invalid statements //
         super::KeywordsType::Catch
         | super::KeywordsType::Finally
@@ -702,13 +661,21 @@ impl Parser {
         self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
         Ok(ast::Node::Name { name, location })
       }
-      super::TokenType::Keyword(super::KeywordsType::Define) => self.parse_define_stmt(false),
-      super::TokenType::Keyword(super::KeywordsType::Constant) => self.parse_define_stmt(true),
+      super::TokenType::Keyword(super::KeywordsType::Define) => self.parse_define_stmt(),
+      super::TokenType::Keyword(super::KeywordsType::Constant) => {
+        self.eat();
+        self.expect(
+          super::TokenType::Keyword(super::KeywordsType::Function),
+          errors::TODO,
+        )?;
+        self.parse_function_decl(false, false, true, false)?.into()
+      }
       super::TokenType::Keyword(
         super::KeywordsType::Function
         | super::KeywordsType::Async
-        | super::KeywordsType::Class
-        | super::KeywordsType::Abstract,
+        | super::KeywordsType::Trait
+        | super::KeywordsType::Enum
+        | super::KeywordsType::Struct,
       ) => self.parse_declaration_stmt(false),
       _ => errors::TODO.throw(self.eat().location)?,
     }
@@ -718,45 +685,136 @@ impl Parser {
     let token = self.eat();
     match token.token_type {
       super::TokenType::Keyword(key) => match key {
-        super::KeywordsType::Function => self.parse_function_decl(false, is_value),
+        super::KeywordsType::Function => self
+          .parse_function_decl(false, is_value, false, false)?
+          .into(),
+        super::KeywordsType::Constant => {
+          self.expect(
+            super::TokenType::Keyword(super::KeywordsType::Function),
+            errors::TODO,
+          )?;
+          self
+            .parse_function_decl(false, is_value, true, false)?
+            .into()
+        }
         super::KeywordsType::Async => {
-          self.expect(super::TokenType::Keyword(super::KeywordsType::Function), errors::EXPECTED_FUNCTION)?;
-          self.parse_function_decl(true, is_value)
+          self.expect(
+            super::TokenType::Keyword(super::KeywordsType::Function),
+            errors::EXPECTED_FUNCTION,
+          )?;
+          self
+            .parse_function_decl(true, is_value, false, false)?
+            .into()
         }
-        super::KeywordsType::Class => self.parse_class_decl(is_value, false),
-        super::KeywordsType::Abstract => {
-          self.expect(super::TokenType::Keyword(super::KeywordsType::Class), errors::EXPECTED_CLASS)?;
-          self.parse_class_decl(is_value, true)
-        }
+        super::KeywordsType::Struct => self.parse_struct_decl(is_value),
+        super::KeywordsType::Trait => self.parse_trait_decl(is_value),
+        super::KeywordsType::Enum => self.parse_enum_decl(is_value),
         _ => errors::EXPECTED_DECLARATION.throw(token.location)?,
       },
       _ => errors::EXPECTED_DECLARATION.throw(token.location)?,
     }
   }
-  fn parse_class_decl(
-    &mut self,
-    is_value: bool,
-    is_abstract: bool,
-  ) -> Result<ast::Node, NodeError> {
+  fn parse_enum_decl(&mut self, is_value: bool) -> Result<ast::Node, NodeError> {
     let location = self.prev().location;
-    let name = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
+    let class = self
+      .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
       .map(|t| t.value.to_identifier())
-      .or_else(|e| if is_value{ self.spit(); Ok(Default::default()) }else{ Err(e) })?;
+      .or_else(|e| {
+        if is_value {
+          self.spit();
+          Ok(Default::default())
+        } else {
+          Err(e)
+        }
+      })?;
+    self.expect(
+      tokens::START_BLOCK_TOKEN,
+      errors::EXPECTED_CIRCULAR_BRACKET_OPEN,
+    )?;
+    let mut variants = List::new();
+    loop {
+      if self.match_token(tokens::END_BLOCK_TOKEN) {
+        break;
+      }
+      let name = self
+        .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
+        .value
+        .to_identifier();
+      variants.push(name);
+    }
+    Ok(ast::Node::Enum {
+      name: class,
+      location,
+      variants,
+    })
+  }
+  fn parse_struct_decl(&mut self, is_value: bool) -> Result<ast::Node, NodeError> {
+    let location = self.prev().location;
+    let class = self
+      .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
+      .map(|t| t.value.to_identifier())
+      .or_else(|e| {
+        if is_value {
+          self.spit();
+          Ok(Default::default())
+        } else {
+          Err(e)
+        }
+      })?;
     let mut dependencies = List::new();
     if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
       loop {
-        let dependency = self.parse_type_annotation()?;
+        let dependency = self.parse_type_annotation(false)?;
         dependencies.push(dependency);
         if !self.match_token(tokens::COMMA_TOKEN) {
           break;
         }
       }
     }
-    let mut extends = List::new();
-    if self.match_token(super::TokenType::Keyword(super::KeywordsType::Extend)) {
+    self.expect(
+      tokens::START_BLOCK_TOKEN,
+      errors::EXPECTED_CIRCULAR_BRACKET_OPEN,
+    )?;
+    let mut properties = List::new();
+    loop {
+      if self.match_token(tokens::END_BLOCK_TOKEN) {
+        break;
+      }
+      let is_public = self.match_token(super::TokenType::Keyword(super::KeywordsType::Public));
+
+      let name = self
+        .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
+        .value
+        .to_identifier();
+
+      self.expect(tokens::DOUBLE_DOT_TOKEN, errors::EXPECTED_LITERAL_EXPR)?;
+      let type_annotation = self.parse_type_annotation(false)?;
+      properties.push((name, type_annotation, is_public));
+    }
+    Ok(ast::Node::Struct {
+      name: class,
+      location,
+      properties,
+    })
+  }
+  fn parse_trait_decl(&mut self, is_value: bool) -> Result<ast::Node, NodeError> {
+    let location = self.prev().location;
+    let class = self
+      .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
+      .map(|t| t.value.to_identifier())
+      .or_else(|e| {
+        if is_value {
+          self.spit();
+          Ok(Default::default())
+        } else {
+          Err(e)
+        }
+      })?;
+    let mut dependencies = List::new();
+    if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
       loop {
-        let extend = self.parse_type_annotation()?;
-        extends.push(extend);
+        let dependency = self.parse_type_annotation(false)?;
+        dependencies.push(dependency);
         if !self.match_token(tokens::COMMA_TOKEN) {
           break;
         }
@@ -771,112 +829,89 @@ impl Parser {
       if self.match_token(tokens::END_BLOCK_TOKEN) {
         break;
       }
-      let mut meta = 0u8;
-      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Static)) {
-        meta |= 1 << 0;
-      }
-      if self.match_token(super::TokenType::Keyword(super::KeywordsType::Public)) {
-        meta |= 1 << 1;
-      }
+      body.push(self.parse_node_object_property(false, true)?);
+    }
+    Ok(ast::Node::Trait {
+      name: class,
+      location,
+      body,
+    })
+  }
+  fn parse_node_object_property(
+    &mut self,
+    force_value: bool,
+    is_method: bool,
+  ) -> Result<NodeObjectProperty, NodeError> {
+    let is_public = self.match_token(super::TokenType::Keyword(super::KeywordsType::Public));
 
+    let (name, type_annotation, value) = if is_method {
+      let is_const = self.match_token(super::TokenType::Keyword(super::KeywordsType::Constant));
       let is_async = self.match_token(super::TokenType::Keyword(super::KeywordsType::Async));
-
+      let function = self.parse_function_decl(is_async, false, is_const, is_method)?;
+      let (name, params, return_type) = {
+        let function = function.clone();
+        (function.name, function.params, function.return_type)
+      };
+      (
+        name,
+        NodeTypeAnnotation::Function {
+          is_async,
+          params,
+          return_type: Box::new(return_type),
+        },
+        Some(Box::new(function.into())),
+      )
+    } else {
       let name = self
         .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?
         .value
         .to_identifier();
-
-      let value: NodeClassProperty = if self.match_token(tokens::START_PAREN_TOKEN) {
-        let mut params = List::new();
-        while !self.match_token(tokens::END_PAREN_TOKEN) {
-          let param_name =
-            self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
-          let param_type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-            self.parse_type_annotation()?
-          } else {
-            NodeTypeAnnotation::Unknown
-          };
-          params.push((param_name.value.to_identifier(), param_type_annotation));
-          if self.match_token(tokens::END_PAREN_TOKEN) {break}else{
-            self.expect(tokens::COMMA_TOKEN, errors::EXPECTED_TOKEN)?;
-          }
-        }
-        let return_type = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-          self.parse_type_annotation()?
-        } else {
-          NodeTypeAnnotation::Unknown
-        };
-        let body = if self.match_token(tokens::START_BLOCK_TOKEN) {
-          let body = self.parse_block(Scope::new().set_module(false).set_function(true).set_loop(false).set_async(is_async), tokens::END_BLOCK_TOKEN)?;
-          Some(body)
-        } else if is_abstract {
-          None
-        } else {
-          errors::EXPECTED_CIRCULAR_BRACKET_OPEN.throw(self.at().location)?
-        };
-        NodeClassProperty::Method {
-          is_async,
-          name,
-          params,
-          return_type,
-          body,
-          meta,
-        }
-      } else if self.match_token(tokens::DOUBLE_DOT_TOKEN) && !is_async {
-        let type_annotation = self.parse_type_annotation()?;
-        let value = if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
-          self.parse_expr(0.0)?.into_box()
-        } else if is_abstract {
-          Node::None.into_box()
-        } else {
-          errors::EXPECTED_LITERAL_EXPR.throw(self.at().location)?
-        };
-        self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
-        NodeClassProperty::Property {
-          name,
-          type_annotation,
-          value,
-          meta,
-        }
-      } else if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
-        let value = self.parse_expr(0.0)?.into_box();
-        self.expect(tokens::SEMICOLON_TOKEN, errors::EXPECTED_SEMICOLON)?;
-        NodeClassProperty::Property {
-          name,
-          type_annotation: NodeTypeAnnotation::Unknown,
-          value,
-          meta,
-        }
-      } else if self.match_token(tokens::SEMICOLON_TOKEN) && is_abstract {
-        NodeClassProperty::Property {
-          name,
-          type_annotation: NodeTypeAnnotation::Unknown,
-          value: Node::None.into_box(),
-          meta,
-        }
+      let type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
+        self.parse_type_annotation(false)?
       } else {
-        errors::EXPECTED_LITERAL_EXPR.throw(self.at().location)?
+        NodeTypeAnnotation::Unknown
       };
-      body.push(value);
-    }
-    Ok(ast::Node::Class {
+
+      let value = if self.match_token(super::TokenType::Operator(super::OperatorType::Equals)) {
+        Some(self.parse_expr(0.0)?.into_box())
+      } else {
+        None
+      };
+      (name, type_annotation, value)
+    };
+
+    let value = if force_value && value.is_none() {
+      return errors::EXPECTED_LITERAL_EXPR.throw(self.at().location);
+    } else {
+      value.unwrap()
+    };
+
+    Ok(NodeObjectProperty {
       name,
-      location,
-      body,
-      is_abstract,
-      dependencies,
-      extends,
+      type_annotation,
+      value,
+      is_public,
     })
   }
   fn parse_function_decl(
     &mut self,
     is_async: bool,
     is_value: bool,
-  ) -> Result<ast::Node, NodeError> {
+    is_const: bool,
+    is_method: bool,
+  ) -> Result<FunctionSignature, NodeError> {
     let location = self.prev().location;
-    let name = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
+    let name = self
+      .expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)
       .map(|t| t.value.to_identifier())
-      .or_else(|e| if is_value{ self.spit(); Ok(Default::default()) }else{ Err(e) })?;
+      .or_else(|e| {
+        if is_value {
+          self.spit();
+          Ok(Default::default())
+        } else {
+          Err(e)
+        }
+      })?;
     self.expect(
       tokens::START_PAREN_TOKEN,
       errors::EXPECTED_CIRCULAR_BRACKET_OPEN,
@@ -884,18 +919,23 @@ impl Parser {
     let mut params = List::new();
     while !self.match_token(tokens::END_PAREN_TOKEN) {
       let param_name = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
-      let param_type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-        self.parse_type_annotation()?
-      } else {
-        NodeTypeAnnotation::Unknown
-      };
+      let param_type_annotation =
+        if is_method && params.is_empty() && param_name.value == ReservedWork::This.as_ref() {
+          NodeTypeAnnotation::Type(ReservedWork::This.as_name())
+        } else if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
+          self.parse_type_annotation(false)?
+        } else {
+          NodeTypeAnnotation::Unknown
+        };
       params.push((param_name.value.to_identifier(), param_type_annotation));
-      if self.match_token(tokens::END_PAREN_TOKEN){break}else {
+      if self.match_token(tokens::END_PAREN_TOKEN) {
+        break;
+      } else {
         self.expect(tokens::COMMA_TOKEN, errors::EXPECTED_TOKEN)?;
       }
     }
     let return_type = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-      self.parse_type_annotation()?
+      self.parse_type_annotation(false)?
     } else {
       NodeTypeAnnotation::Unknown
     };
@@ -903,22 +943,31 @@ impl Parser {
       tokens::START_BLOCK_TOKEN,
       errors::EXPECTED_CIRCULAR_BRACKET_OPEN,
     )?;
-    let body = self.parse_block(Scope::new().set_module(false).set_function(true).set_loop(false).set_async(is_async), tokens::END_BLOCK_TOKEN)?;
-    Ok(ast::Node::Function {
+    let body = self.parse_block(
+      Scope::new()
+        .set_module(false)
+        .set_function(true)
+        .set_loop(false)
+        .set_async(is_async),
+      tokens::END_BLOCK_TOKEN,
+    )?;
+    Ok(FunctionSignature {
       name,
       is_async,
+      is_const,
       params,
       return_type,
       location,
       body,
     })
   }
-  fn parse_define_stmt(&mut self, is_const: bool) -> Result<ast::Node, NodeError> {
+  fn parse_define_stmt(&mut self) -> Result<ast::Node, NodeError> {
     let location = self.eat().location;
+    let is_const = !self.check_token(super::TokenType::Keyword(super::KeywordsType::Mutable));
     let token = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
     let name = token.value.to_identifier();
     let type_annotation = if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
-      self.parse_type_annotation()?
+      self.parse_type_annotation(false)?
     } else {
       NodeTypeAnnotation::Unknown
     };
@@ -940,17 +989,130 @@ impl Parser {
     })
   }
   // TODO: Implement type expressions for complex type annotations
-  fn parse_type_annotation(&mut self) -> Result<NodeTypeAnnotation, NodeError> {
+  fn parse_generic_type_annotation(&mut self) -> Result<ast::NodeTypeAnnotation, NodeError> {
     let token_type = self.at().token_type;
     match token_type {
       super::TokenType::Identifier => {
-        Ok(NodeTypeAnnotation::Type(self.eat().value.to_identifier()))
+        let name = self.eat().value.to_identifier();
+        let mut type_annotation =
+          if self.check_token(super::TokenType::Operator(OperatorType::LessThan)) {
+            let mut params = vec![];
+            while !self.match_token(super::TokenType::Operator(OperatorType::GreaterThan)) {
+              let param = self.parse_type_annotation(false)?;
+              params.push(param);
+              if self.match_token(super::TokenType::Operator(OperatorType::GreaterThan)){
+                break;
+              }else if !self.match_token(tokens::COMMA_TOKEN) {
+                return Err(NodeError {
+                  location: self.at().location,
+                  message: errors::EXPECTED_TOKEN.to_string(),
+                });
+              }
+            }
+            ast::NodeTypeAnnotation::Parameter(name, params)
+          } else {
+            ast::NodeTypeAnnotation::Type(name)
+          };
+        loop {
+          if self.match_token(tokens::DOUBLE_DOT_TOKEN) {
+            self.expect(tokens::DOUBLE_DOT_TOKEN, errors::EXPECTED_DOUBLE_DOT)?;
+            let property =
+              self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
+            let name = property.value.to_identifier();
+            type_annotation = NodeTypeAnnotation::Member(type_annotation.into_box(), name);
+          } else {
+            break;
+          }
+        }
+        Ok(type_annotation)
+      }
+      super::TokenType::Keyword(super::KeywordsType::Implement) => {
+        self.eat();
+        self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
+        self.spit();
+        Ok(NodeTypeAnnotation::Trait(
+          self.parse_generic_type_annotation()?.into_box(),
+        ))
       }
       _ => Err(NodeError {
         location: self.eat().location,
         message: errors::EXPECTED_TYPE.to_string(),
       }),
     }
+  }
+  fn parse_generic_type_annotation_expr(
+    &mut self,
+    min_bp: u8,
+  ) -> Result<ast::NodeTypeAnnotation, NodeError> {
+    let mut lhs = self.parse_generic_type_annotation()?;
+    while !self.is_eof() {
+      let op = match self.at().token_type {
+        super::TokenType::Operator(OperatorType::Plus) => NodeOperator::Plus,
+        super::TokenType::Operator(OperatorType::Or) => NodeOperator::Or,
+        super::TokenType::Operator(OperatorType::And) => NodeOperator::And,
+        _ => break,
+      };
+      let current_bp = match op {
+        NodeOperator::Plus => 3,
+        NodeOperator::Or => 2,
+        NodeOperator::And => 1,
+        _ => unreachable!(),
+      } * 2;
+      if current_bp < min_bp {
+        self.spit();
+        break;
+      }
+      let rhs = self.parse_generic_type_annotation_expr(current_bp + 1)?;
+
+      lhs = match op {
+        NodeOperator::Plus => 
+          NodeTypeAnnotation::Union(lhs.into_box(), rhs.into_box()),
+        NodeOperator::Or =>
+          NodeTypeAnnotation::Or(lhs.into_box(), rhs.into_box()),
+        NodeOperator::And =>
+          NodeTypeAnnotation::And(lhs.into_box(), rhs.into_box()),
+        _ => unreachable!(),
+      }
+    }
+    Ok(lhs)
+  }
+  fn parse_type_annotation(
+    &mut self,
+    is_generic: bool,
+  ) -> Result<ast::NodeTypeAnnotation, NodeError> {
+    let token_type = self.at().token_type;
+    if is_generic {
+      self.parse_generic_type_annotation_expr(0)
+    } else {
+      match token_type {
+        super::TokenType::Identifier => {
+          let name = self.eat().value.to_identifier();
+          if self.check_token(super::TokenType::Operator(OperatorType::LessThan)) {
+            let mut params = vec![];
+            while !self.match_token(super::TokenType::Operator(OperatorType::GreaterThan)) {
+              let param = self.parse_type_annotation(false)?;
+              params.push(param);
+              if !self.match_token(tokens::COMMA_TOKEN) {
+                break;
+              }
+            }
+            Ok(ast::NodeTypeAnnotation::Parameter(name, params))
+          } else {
+            Ok(ast::NodeTypeAnnotation::Type(name))
+          }
+        }
+        _ => Err(NodeError {
+          location: self.eat().location,
+          message: errors::EXPECTED_TYPE.to_string(),
+        }),
+      }
+    }
+    .or_else(|e| {
+      Err(NodeError {
+        location: e.location,
+        message: errors::EXPECTED_TYPE.to_string(),
+      })
+    })
   }
   fn parse_expr(&mut self, min_bp: f32) -> Result<ast::Node, NodeError> {
     let mut lhs = self.parse_literal_expr(errors::EXPECTED_LITERAL_EXPR)?;
@@ -959,11 +1121,13 @@ impl Parser {
         super::TokenType::Operator(_) => {
           let op = self.parse_operator();
           match op {
-            NodeOperator::Assign => return Ok(ast::Node::Assignment {
-              location: lhs.get_location(),
-              identifier: lhs.into_box(),
-              value: self.parse_expr(0.0)?.into_box(),
-            }),
+            NodeOperator::Assign => {
+              return Ok(ast::Node::Assignment {
+                location: lhs.get_location(),
+                identifier: lhs.into_box(),
+                value: self.parse_expr(0.0)?.into_box(),
+              })
+            }
             NodeOperator::AndEqual
             | NodeOperator::ShiftLeftEqual
             | NodeOperator::ShiftRightEqual
@@ -985,9 +1149,10 @@ impl Parser {
                   operator: op.unequal(),
                   left: lhs.into_box(),
                   right: self.parse_expr(0.0)?.into_box(),
-                }.into_box()
-              })
-            },
+                }
+                .into_box(),
+              });
+            }
             NodeOperator::QuestionMark
             | NodeOperator::Approximate
             | NodeOperator::Not
@@ -997,107 +1162,115 @@ impl Parser {
             })?,
             _ => op,
           }
-        },
-        super::TokenType::Punctuation(puntuaction) => {
-          match puntuaction {
-            super::PunctuationType::Dot => {
-              self.eat();
-              let property = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
-              let name = property.value.to_identifier();
-              let property_location = property.location;
-              let lhs_location = lhs.get_location();
-              let location = Location {
-                start: lhs_location.start,
-                end: property_location.end,
-                file_name: self.file_name.clone(),
-              };
-              lhs = ast::Node::Member {
-                object: lhs.into_box(),
-                member: ast::Node::Identifier {
-                  name,
-                  location: property_location,
-                }.into_box(),
-                instance: false,
-                computed: false,
-                location
-              };
-              continue;
-            },
-            super::PunctuationType::DoubleDot => {
-              self.eat();
-              self.expect(tokens::DOUBLE_DOT_TOKEN, errors::EXPECTED_DOUBLE_DOT)?;
-              let property = self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
-              let name = property.value.to_identifier();
-              let property_location = property.location;
-              let lhs_location = lhs.get_location();
-              let location = Location {
-                start: lhs_location.start,
-                end: property_location.end,
-                file_name: self.file_name.clone(),
-              };
-              lhs = ast::Node::Member {
-                object: lhs.into_box(),
-                member: ast::Node::Identifier {
-                  name,
-                  location: property_location,
-                }.into_box(),
-                instance: true,
-                computed: false,
-                location
-              };
-              continue;
-            },
-            super::PunctuationType::CircularBracketOpen => {
-              self.eat();
-              let mut arguments = List::new();
-              while !self.match_token(tokens::END_PAREN_TOKEN) {
-                let arg = self.parse_expr(0.0)?;
-                arguments.push(arg);
-                if !self.match_token(tokens::COMMA_TOKEN) {
-                  self.expect(tokens::END_PAREN_TOKEN, errors::EXPECTED_CIRCULAR_BRACKET_CLOSE)?;
-                  break;
-                }
-              }
-              let lhs_location = lhs.get_location();
-              let end_location = self.prev().location;
-              let location = Location {
-                start: lhs_location.start,
-                end: end_location.end,
-                file_name: self.file_name.clone(),
-              };
-              lhs = ast::Node::Call {
-                location,
-                callee: lhs.into_box(),
-                arguments
-              };
-              continue;
-            },
-            super::PunctuationType::QuadrateBracketOpen => {
-              self.eat();
-              let property = self.parse_expr(0.0)?;
-              self.expect(tokens::END_LIST_TOKEN, errors::EXPECTED_SQUARE_BRACKET_CLOSE)?;
-              let property_location = property.get_location();
-              let lhs_location = lhs.get_location();
-              let location = Location {
-                start: lhs_location.start,
-                end: property_location.end,
-                file_name: self.file_name.clone(),
-              };
-              lhs = ast::Node::Member {
-                object: lhs.into_box(),
-                member: property.into_box(),
-                instance: false,
-                computed: true,
-                location
-              };
-              continue;
-            },
-            super::PunctuationType::SemiColon => {
-              return Ok(lhs);
-            }
-            _ => break,
-          }
         }
+        super::TokenType::Punctuation(puntuaction) => match puntuaction {
+          super::PunctuationType::Dot => {
+            self.eat();
+            let property =
+              self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
+            let name = property.value.to_identifier();
+            let property_location = property.location;
+            let lhs_location = lhs.get_location();
+            let location = Location {
+              start: lhs_location.start,
+              end: property_location.end,
+              file_name: self.file_name.clone(),
+            };
+            lhs = ast::Node::Member {
+              object: lhs.into_box(),
+              member: ast::Node::Identifier {
+                name,
+                location: property_location,
+              }
+              .into_box(),
+              instance: false,
+              computed: false,
+              location,
+            };
+            continue;
+          }
+          super::PunctuationType::DoubleDot => {
+            self.eat();
+            self.expect(tokens::DOUBLE_DOT_TOKEN, errors::EXPECTED_DOUBLE_DOT)?;
+            let property =
+              self.expect(super::TokenType::Identifier, errors::EXPECTED_IDENTIFIER)?;
+            let name = property.value.to_identifier();
+            let property_location = property.location;
+            let lhs_location = lhs.get_location();
+            let location = Location {
+              start: lhs_location.start,
+              end: property_location.end,
+              file_name: self.file_name.clone(),
+            };
+            lhs = ast::Node::Member {
+              object: lhs.into_box(),
+              member: ast::Node::Identifier {
+                name,
+                location: property_location,
+              }
+              .into_box(),
+              instance: true,
+              computed: false,
+              location,
+            };
+            continue;
+          }
+          super::PunctuationType::CircularBracketOpen => {
+            self.eat();
+            let mut arguments = List::new();
+            while !self.match_token(tokens::END_PAREN_TOKEN) {
+              let arg = self.parse_expr(0.0)?;
+              arguments.push(arg);
+              if !self.match_token(tokens::COMMA_TOKEN) {
+                self.expect(
+                  tokens::END_PAREN_TOKEN,
+                  errors::EXPECTED_CIRCULAR_BRACKET_CLOSE,
+                )?;
+                break;
+              }
+            }
+            let lhs_location = lhs.get_location();
+            let end_location = self.prev().location;
+            let location = Location {
+              start: lhs_location.start,
+              end: end_location.end,
+              file_name: self.file_name.clone(),
+            };
+            lhs = ast::Node::Call {
+              location,
+              callee: lhs.into_box(),
+              arguments,
+            };
+            continue;
+          }
+          super::PunctuationType::QuadrateBracketOpen => {
+            self.eat();
+            let property = self.parse_expr(0.0)?;
+            self.expect(
+              tokens::END_LIST_TOKEN,
+              errors::EXPECTED_SQUARE_BRACKET_CLOSE,
+            )?;
+            let property_location = property.get_location();
+            let lhs_location = lhs.get_location();
+            let location = Location {
+              start: lhs_location.start,
+              end: property_location.end,
+              file_name: self.file_name.clone(),
+            };
+            lhs = ast::Node::Member {
+              object: lhs.into_box(),
+              member: property.into_box(),
+              instance: false,
+              computed: true,
+              location,
+            };
+            continue;
+          }
+          super::PunctuationType::SemiColon => {
+            return Ok(lhs);
+          }
+          _ => break,
+        },
         _ => break,
       };
       let (l_bp, r_bp) = op.binding_power();
@@ -1120,7 +1293,7 @@ impl Parser {
         operator: op,
         left: lhs.into_box(),
         right: rhs.into_box(),
-        location
+        location,
       };
     }
     Ok(lhs)
@@ -1140,27 +1313,29 @@ impl Parser {
         super::OperatorType::Approximate => operator!(self, Approximate),
         super::OperatorType::Not => operator!(self, Not),
         super::OperatorType::Equals => operator!(self, Equal),
-        super::OperatorType::LessThan => 
-        if self.match_join_token(tokens::OPERATOR_LESS_THAN){
-          operator!(self, ShiftLeft)
-        } else {
-          operator!(self, LessThan)
-        },
-        super::OperatorType::GreaterThan => 
-        if self.match_join_token(tokens::OPERATOR_GREATER_THAN){
-          operator!(self, ShiftRight)
-        } else {
-          operator!(self, GreaterThan)
-        },
-        super::OperatorType::QuestionMark => 
+        super::OperatorType::LessThan => {
+          if self.match_join_token(tokens::OPERATOR_LESS_THAN) {
+            operator!(self, ShiftLeft)
+          } else {
+            operator!(self, LessThan)
+          }
+        }
+        super::OperatorType::GreaterThan => {
+          if self.match_join_token(tokens::OPERATOR_GREATER_THAN) {
+            operator!(self, ShiftRight)
+          } else {
+            operator!(self, GreaterThan)
+          }
+        }
+        super::OperatorType::QuestionMark => {
           if !self.match_join_token(tokens::OPERATOR_QUESTION) {
             NodeOperator::QuestionMark
           } else {
             operator!(self, Nullish)
           }
-        ,
+        }
         super::OperatorType::At => NodeOperator::At,
-      }
+      },
       _ => panic!("Expected operator, but got {:?}", token.token_type),
     }
   }
@@ -1246,18 +1421,24 @@ impl Parser {
           location
         })
       }
-      super::TokenType::Keyword(super::KeywordsType::Abstract
+      super::TokenType::Keyword(super::KeywordsType::Trait
         | super::KeywordsType::Async
         // Declaration statements //
         | super::KeywordsType::Function
-        | super::KeywordsType::Class) => self.parse_declaration_stmt(true),
+        | super::KeywordsType::Constant
+        | super::KeywordsType::Enum
+        | super::KeywordsType::Struct) => self.parse_declaration_stmt(true),
       _ => Err(NodeError {
         location: self.eat().location,
         message: message.to_string(),
       }),
     }
   }
-  fn parse_block(&mut self, scope: Scope, end_token_type: super::TokenType) -> Result<NodeBlock, NodeError> {
+  fn parse_block(
+    &mut self,
+    scope: Scope,
+    end_token_type: super::TokenType,
+  ) -> Result<NodeBlock, NodeError> {
     let mut body = List::new();
     let start_location = self.at().location;
     while !self.is_eof() && !self.match_token(end_token_type) {

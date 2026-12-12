@@ -2,11 +2,12 @@
 use std::path::Path;
 use std::{collections::HashMap, process::ExitCode};
 
-pub use crate::util::{MultiRefHash, OnError, OnSome};
 
-mod compiler;
+mod analyzer;
 mod functions_names;
 mod util;
+
+pub use util::{MultiRefHash, OnError, OnSome};
 
 const EXTENSION_BYTECODE: &str = "agab";
 const EXTENSION: &str = "aga";
@@ -31,7 +32,7 @@ fn main() -> ExitCode {
     args.file.clone()
   };
   let path = Path::new(&file_name);
-  if args.action == Action::SyntaxisTokens
+  if args.action == Action::Run
     && path
       .extension()
       .unwrap_or_default()
@@ -40,13 +41,13 @@ fn main() -> ExitCode {
       == EXTENSION
   {
     let code = read_code(path).on_some_option(|file| {
-      compiler::Parser::new(&file, path)
+      analyzer::Parser::new(&file, path)
         .produce_ast()
         .on_error(|e| {
           if !e.message.is_empty() {
-            compiler::print_error(compiler::error_to_string(
-              &compiler::ErrorNames::SyntaxError,
-              compiler::node_error(&e, &file),
+            analyzer::print_error(analyzer::error_to_string(
+              &analyzer::ErrorNames::SyntaxError,
+              analyzer::node_error(&e, &file),
             ));
           }
           ""
@@ -54,7 +55,10 @@ fn main() -> ExitCode {
         .ok()
     });
     return match code {
-      Some(node) => ExitCode::SUCCESS,
+      Some(node) => {
+        println!("{node:#?}");
+        ExitCode::SUCCESS
+      }
       None => ExitCode::FAILURE,
     };
   }
@@ -66,9 +70,9 @@ fn read_code(path: &Path) -> Option<String> {
   match contents {
     Ok(contents) => Some(contents),
     Err(err) => {
-      let type_err = compiler::ErrorNames::PathError;
-      let err = compiler::ErrorTypes::Io(err);
-      compiler::show_error(&type_err, err);
+      let type_err = analyzer::ErrorNames::PathError;
+      let err = analyzer::ErrorTypes::Io(err);
+      analyzer::show_error(&type_err, err);
       None
     }
   }
@@ -78,9 +82,9 @@ fn read_bin(path: &Path) -> Option<Vec<u8>> {
   match contents {
     Ok(contents) => Some(contents),
     Err(err) => {
-      let type_err = compiler::ErrorNames::PathError;
-      let err = compiler::ErrorTypes::Io(err);
-      compiler::show_error(&type_err, err);
+      let type_err = analyzer::ErrorNames::PathError;
+      let err = analyzer::ErrorTypes::Io(err);
+      analyzer::show_error(&type_err, err);
       None
     }
   }
@@ -88,19 +92,15 @@ fn read_bin(path: &Path) -> Option<Vec<u8>> {
 
 #[derive(PartialEq, Eq, Hash)]
 enum FlagName {
-  Run,
-  Name,
-  Compress,
   Help,
   None,
+  Target
 }
 impl From<String> for FlagName {
   fn from(value: String) -> Self {
     match value.as_str() {
-      "ejecutar" | "run" | "e" | "r" => Self::Run,
-      "comprimir" | "compress" | "c" => Self::Compress,
       "ayuda" | "help" | "a" | "h" => Self::Help,
-      "nombre" | "name" | "n" => Self::Name,
+      "target" | "so" => Self::Target,
       _ => Self::None,
     }
   }

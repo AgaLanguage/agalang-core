@@ -1,0 +1,10 @@
+def m = 0;
+fn fib(n) {
+  si n <= 1 ret n;
+  def val = fib(n - 1) + fib(n - 2);
+  si m < n m = n;
+  csl << "fib({m})\n";
+  ret val;
+}
+
+csl << "fib(42) = " + fib(42) + "\n";

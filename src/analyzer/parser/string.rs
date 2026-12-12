@@ -1,5 +1,5 @@
 use crate::{
-  compiler::{self, ToIdentifier},
+  analyzer::{self, ToIdentifier},
   util,
 };
 
@@ -7,7 +7,7 @@ fn is_alpha(c: char) -> bool {
   c.is_alphabetic() || c == '_' || c == '$' || c.is_numeric()
 }
 pub fn complex_string(
-  token_string: util::Token<compiler::TokenType>,
+  token_string: util::Token<analyzer::TokenType>,
 ) -> Result<super::Node, super::NodeError> {
   let string = token_string.value;
   let mut result = util::List::new();

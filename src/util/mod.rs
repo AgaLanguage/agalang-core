@@ -2,6 +2,8 @@ mod colors;
 pub mod list;
 mod multi_ref_hash;
 mod tokenize;
+mod buffer;
+pub use buffer::{Buffable, Buffer};
 
 pub use colors::*;
 pub use list::*;
